@@ -6,6 +6,7 @@
 #include "proc.h"
 #include "syscall.h"
 #include "defs.h"
+#include "pagecache.h"
 
 // Fetch the uint64 at addr from the current process.
 int
@@ -147,4 +148,6 @@ syscall(void)
             p->pid, p->name, num);
     p->trapframe->a0 = -1;
   }
+  // Safe process context: may sleep, so writeback is allowed here.
+  pcache_flush_background();
 }

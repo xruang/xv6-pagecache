@@ -56,6 +56,11 @@ int             readi(struct inode*, int, uint64, uint, uint);
 void            stati(struct inode*, struct stat*);
 int             writei(struct inode*, int, uint64, uint, uint);
 void            itrunc(struct inode*);
+int             filepage_load(struct inode*, uint64, char*);
+int             filepage_writeback(struct inode*, uint64, char*);
+
+// pagecache.c
+void            pcacheinit(void);
 
 // ramdisk.c
 void            ramdiskinit(void);

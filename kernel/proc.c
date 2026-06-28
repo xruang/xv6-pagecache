@@ -9,6 +9,7 @@
 #include "fs.h"
 #include "file.h"
 #include "fcntl.h"
+#include "pagecache.h"
 
 struct cpu cpus[NCPU];
 
@@ -287,9 +288,6 @@ vma_pagefault(struct proc *p, uint64 va, uint64 scause)
   if(v == 0)
     return -1;
 
-  // 12: instruction page fault
-  // 13: load page fault
-  // 15: store/AMO page fault
   if(scause == 12 && (v->prot & PROT_EXEC) == 0)
     return -1;
   if(scause == 13 && (v->prot & PROT_READ) == 0)
@@ -301,20 +299,12 @@ vma_pagefault(struct proc *p, uint64 va, uint64 scause)
   if(a < v->addr || a >= v->addr + v->length)
     return -1;
 
-  char *mem = kalloc();
-  if(mem == 0)
-    return -1;
-  memset(mem, 0, PGSIZE);
-
-  uint64 remain = v->addr + v->length - a;
-  int n = remain < PGSIZE ? remain : PGSIZE;
   uint64 fileoff = v->offset + (a - v->addr);
+  uint64 index = fileoff / PGSIZE;
 
-  // A short read at EOF is valid; the rest of the page remains zero.
-  if(filereadat(v->file, (uint64)mem, n, fileoff) < 0){
-    kfree(mem);
+  struct pcache_page *pg = pcache_get(v->file->ip, index);
+  if(pg == 0)
     return -1;
-  }
 
   int perm = PTE_U;
   if(v->prot & PROT_READ)
@@ -323,17 +313,49 @@ vma_pagefault(struct proc *p, uint64 va, uint64 scause)
     perm |= PTE_W;
   if(v->prot & PROT_EXEC)
     perm |= PTE_X;
-
-  // RISC-V does not define a valid writable-but-not-readable leaf PTE.
   if(perm & PTE_W)
     perm |= PTE_R;
 
-  if(mappages(p->pagetable, a, PGSIZE, (uint64)mem, perm) != 0){
-    kfree(mem);
-    return -1;
+  if(v->flags & MAP_PRIVATE){
+    char *mem = kalloc();
+    if(mem == 0){
+      pcache_unlock(pg);
+      pcache_put(pg);
+      return -1;
+    }
+
+    memmove(mem, pcache_kva(pg), PGSIZE);
+
+    pcache_unlock(pg);
+    pcache_put(pg);
+
+    if(mappages(p->pagetable, a, PGSIZE, (uint64)mem, perm) != 0){
+      kfree(mem);
+      return -1;
+    }
+
+    return 0;
   }
 
-  return 0;
+  if(v->flags & MAP_SHARED){
+    uint64 pa = pcache_pa(pg);
+
+    if(mappages(p->pagetable, a, PGSIZE, pa, perm) != 0){
+      pcache_unlock(pg);
+      pcache_put(pg);
+      return -1;
+    }
+
+    pcache_map(pg);
+
+    pcache_unlock(pg);
+    pcache_put(pg);
+    return 0;
+  }
+
+  pcache_unlock(pg);
+  pcache_put(pg);
+  return -1;
 }
 
 static int
@@ -343,32 +365,30 @@ vma_unmap_pages(struct proc *p, struct vma *v,
   uint64 end = start + length;
   int error = 0;
 
-  // First perform write-back. This keeps an ordinary munmap atomic with
-  // respect to write errors: pages are not removed unless write-back succeeds.
-  if((v->flags & MAP_SHARED) && (v->prot & PROT_WRITE)){
-    for(uint64 a = start; a < end; a += PGSIZE){
-      pte_t *pte = walk(p->pagetable, a, 0);
-      if(pte == 0 || (*pte & PTE_V) == 0)
-        continue; // the lazy page was never faulted in
+  for(uint64 a = start; a < end; a += PGSIZE){
+    pte_t *pte = walk(p->pagetable, a, 0);
+    if(pte == 0 || (*pte & PTE_V) == 0)
+      continue;
 
-      int n = end - a < PGSIZE ? end - a : PGSIZE;
-      uint64 pa = PTE2PA(*pte);
-      uint64 fileoff = v->offset + (a - v->addr);
+    uint64 fileoff = v->offset + (a - v->addr);
+    uint64 index = fileoff / PGSIZE;
 
-      if(filewriteat(v->file, pa, n, fileoff) < 0){
+    if(v->flags & MAP_SHARED){
+      int dirty = (v->prot & PROT_WRITE) != 0;
+      int writeback = dirty;
+
+      if(pcache_unmap(v->file->ip, index, dirty, writeback) < 0){
         error = -1;
         if(!force)
           return -1;
       }
-    }
-  }
 
-  // uvmunmap() in the original xv6 panics on an absent PTE, so skip pages
-  // that were never populated.
-  for(uint64 a = start; a < end; a += PGSIZE){
-    pte_t *pte = walk(p->pagetable, a, 0);
-    if(pte != 0 && (*pte & PTE_V))
+      // The physical page belongs to page cache, so do not kfree it here.
+      uvmunmap(p->pagetable, a, 1, 0);
+    } else {
+      // MAP_PRIVATE page was allocated by kalloc() in vma_pagefault().
       uvmunmap(p->pagetable, a, 1, 1);
+    }
   }
 
   return error;
