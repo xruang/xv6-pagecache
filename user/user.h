@@ -1,5 +1,6 @@
 struct stat;
 struct rtcdate;
+struct pcachestat;
 
 // system calls
 int fork(void);
@@ -25,7 +26,8 @@ int sleep(int);
 int uptime(void);
 void* mmap(void*, int, int, int, int, int);
 int munmap(void*, int);
-
+int pcachestat(struct pcachestat*);
+int pcachereset(void);
 
 // ulib.c
 int stat(const char*, struct stat*);

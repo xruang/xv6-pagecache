@@ -8,6 +8,7 @@
 #include "file.h"
 #include "defs.h"
 #include "pagecache.h"
+#include "pcachestat.h"
 
 #define NPCACHE 128
 #define NPCACHE_BUCKET 17
@@ -62,6 +63,9 @@ static struct {
   int dirty_pages;
   int syscall_count;
   int flush_bucket;
+  
+  struct spinlock statlock;
+  struct pcachestat stat;
 
   struct pcache_page page[NPCACHE];
 } pcache;
@@ -72,6 +76,45 @@ pcache_hash(struct inode *ip, uint64 index)
   uint64 x = (uint64)ip;
   x = (x >> 3) ^ index ^ (index >> 7);
   return x % NPCACHE_BUCKET;
+}
+
+
+static void
+pcache_stat_inc(uint64 *x)
+{
+  acquire(&pcache.statlock);
+  (*x)++;
+  release(&pcache.statlock);
+}
+
+static void
+pcache_stat_bucket_lookup(int bno)
+{
+  if(bno < 0 || bno >= PCACHE_STAT_BUCKETS)
+    return;
+  acquire(&pcache.statlock);
+  pcache.stat.bucket_lookup[bno]++;
+  release(&pcache.statlock);
+}
+
+static void
+pcache_stat_bucket_hit(int bno)
+{
+  if(bno < 0 || bno >= PCACHE_STAT_BUCKETS)
+    return;
+  acquire(&pcache.statlock);
+  pcache.stat.bucket_hit[bno]++;
+  release(&pcache.statlock);
+}
+
+static void
+pcache_stat_bucket_miss(int bno)
+{
+  if(bno < 0 || bno >= PCACHE_STAT_BUCKETS)
+    return;
+  acquire(&pcache.statlock);
+  pcache.stat.bucket_miss[bno]++;
+  release(&pcache.statlock);
 }
 
 static void
@@ -138,7 +181,9 @@ pcacheinit(void)
   initlock(&pcache.freelock, "pcache_free");
   initlock(&pcache.evictlock, "pcache_evict");
   initlock(&pcache.flushlock, "pcache_flush");
-
+  initlock(&pcache.statlock, "pcache_stat");
+  memset(&pcache.stat, 0, sizeof(pcache.stat));
+ 
   pcache.free = 0;
   pcache.clockhand = 0;
   pcache.flushing = 0;
@@ -212,6 +257,7 @@ pcache_mark_dirty(struct pcache_page *pg)
     pg->dirty = 1;
     pcache_note_dirty();
   }
+  pcache_stat_inc(&pcache.stat.mark_dirty);
 }
 
 int
@@ -232,8 +278,9 @@ pcache_writeback(struct pcache_page *pg)
   releasesleep(&pg->lock);
 
   if(was_dirty && r >= 0)
-    pcache_note_clean();
-
+  {  pcache_note_clean(); 
+     pcache_stat_inc(&pcache.stat.writeback_pages);
+  }
   return r;
 }
 
@@ -248,7 +295,8 @@ pcache_reclaim_clock(void)
   for(int scanned = 0; scanned < NPCACHE * 3; scanned++){
     int i = pcache.clockhand;
     pcache.clockhand = (pcache.clockhand + 1) % NPCACHE;
-
+    
+    pcache_stat_inc(&pcache.stat.evict_scan);
     struct pcache_page *pg = &pcache.page[i];
 
     if(!pg->used)
@@ -274,6 +322,7 @@ pcache_reclaim_clock(void)
 
     if(pg->dirty){
       // Write dirty victim first, but do not hold bucket lock during I/O.
+      pcache_stat_inc(&pcache.stat.evict_dirty);   
       pg->ref++;
       release(&b->lock);
 
@@ -283,6 +332,8 @@ pcache_reclaim_clock(void)
     }
 
     pcache_remove_locked(b, pg);
+    pcache_stat_inc(&pcache.stat.evict_clean);
+
 
     oldip = pg->ip;
     pg->used = 0;
@@ -337,17 +388,25 @@ pcache_get(struct inode *ip, uint64 index)
 {
   int bno = pcache_hash(ip, index);
   struct pcache_bucket *b = &pcache.bucket[bno];
+  pcache_stat_bucket_lookup(bno);
   struct pcache_page *pg;
 
 retry:
   acquire(&b->lock);
   pg = pcache_lookup_locked(b, ip, index);
   if(pg){
+    
+    pcache_stat_inc(&pcache.stat.hits);
+    pcache_stat_bucket_hit(bno);
+    
     pg->ref++;
     pg->refbit = 1;
 
     while(pg->loading)
+      {
+      pcache_stat_inc(&pcache.stat.load_wait);
       sleep(pg, &b->lock);
+      }
 
     release(&b->lock);
 
@@ -360,9 +419,12 @@ retry:
     return pg;
   }
   release(&b->lock);
-
+  
+  pcache_stat_inc(&pcache.stat.misses);
+  pcache_stat_bucket_miss(bno);
   pg = pcache_alloc_slot();
-  if(pg == 0)
+ 
+ if(pg == 0)
     return 0;
 
   struct inode *hold = idup(ip);
@@ -406,6 +468,8 @@ retry:
 
   acquiresleep(&pg->lock);
   memset(pg->mem, 0, PGSIZE);
+  
+  pcache_stat_inc(&pcache.stat.load_start);
   int r = filepage_load(ip, index, pg->mem);
 
   acquire(&b->lock);
@@ -538,6 +602,7 @@ pcache_flush_background(void)
     pcache.need_flush = 0;
     run = 1;
     start_bucket = pcache.flush_bucket;
+    pcache_stat_inc(&pcache.stat.flush_runs);
   }
 
   release(&pcache.flushlock);
@@ -683,4 +748,24 @@ pcache_write(struct inode *ip, int user_src, uint64 src, uint off, uint n)
   if(tot == n)
     return n;
   return tot > 0 ? tot : -1;
+}
+
+void
+pcache_stat(struct pcachestat *st)
+{
+  acquire(&pcache.statlock);
+  *st = pcache.stat;
+  release(&pcache.statlock);
+
+  acquire(&pcache.flushlock);
+  st->dirty_pages = pcache.dirty_pages;
+  release(&pcache.flushlock);
+}
+
+void
+pcache_reset(void)
+{
+  acquire(&pcache.statlock);
+  memset(&pcache.stat, 0, sizeof(pcache.stat));
+  release(&pcache.statlock);
 }

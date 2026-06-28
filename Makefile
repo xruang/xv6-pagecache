@@ -178,7 +178,11 @@ UPROGS=\
 	$U/_zombie\
 	$U/_mmaptest\
 	$U/_pcachetest\
-
+       	$U/_pcachestat\
+	$U/_pcachewbtest\
+	$U/_pcacheevicttest\
+	$U/_pcachebucktest\
+	$U/_pcacheloadtest\
 
 ifeq ($(LAB),$(filter $(LAB), pgtbl lock))
 UPROGS += \

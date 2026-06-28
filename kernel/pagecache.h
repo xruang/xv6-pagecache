@@ -3,6 +3,7 @@
 
 struct inode;
 struct pcache_page;
+struct pcachestat;
 
 void pcacheinit(void);
 
@@ -22,5 +23,8 @@ int pcache_unmap(struct inode *ip, uint64 index, int dirty, int writeback);
 
 int pcache_read(struct inode *ip, int user_dst, uint64 dst, uint off, uint n);
 int pcache_write(struct inode *ip, int user_src, uint64 src, uint off, uint n);
+
+void pcache_stat(struct pcachestat *st);
+void pcache_reset(void);
 
 #endif

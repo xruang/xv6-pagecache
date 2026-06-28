@@ -8,6 +8,7 @@ struct spinlock;
 struct sleeplock;
 struct stat;
 struct superblock;
+struct pcachestat;
 
 // bio.c
 void            binit(void);
@@ -61,6 +62,8 @@ int             filepage_writeback(struct inode*, uint64, char*);
 
 // pagecache.c
 void            pcacheinit(void);
+void            pcache_stat(struct pcachestat*);
+void            pcache_reset(void);
 
 // ramdisk.c
 void            ramdiskinit(void);

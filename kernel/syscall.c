@@ -107,6 +107,9 @@ extern uint64 sys_write(void);
 extern uint64 sys_uptime(void);
 extern uint64 sys_mmap(void);
 extern uint64 sys_munmap(void);
+extern uint64 sys_pcachestat(void);
+extern uint64 sys_pcachereset(void);
+
 
 static uint64 (*syscalls[])(void) = {
 [SYS_fork]    sys_fork,
@@ -132,6 +135,8 @@ static uint64 (*syscalls[])(void) = {
 [SYS_close]   sys_close,
 [SYS_mmap]   sys_mmap,
 [SYS_munmap] sys_munmap,
+[SYS_pcachestat] sys_pcachestat,
+[SYS_pcachereset] sys_pcachereset,
 };
 
 void
