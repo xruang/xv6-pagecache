@@ -37,7 +37,11 @@ OBJS = \
   $K/plic.o \
   $K/virtio_disk.o\
   $K/pagecache.o\
-
+  $K/vfs.o \
+  $K/procfs.o \
+  $K/tmpfs.o \
+  $K/vfs_port.o \
+  
 ifeq ($(LAB),pgtbl)
 OBJS += \
 	$K/vmcopyin.o
@@ -183,6 +187,7 @@ UPROGS=\
 	$U/_pcacheevicttest\
 	$U/_pcachebucktest\
 	$U/_pcacheloadtest\
+ 	$U/_vfstest\
 
 ifeq ($(LAB),$(filter $(LAB), pgtbl lock))
 UPROGS += \

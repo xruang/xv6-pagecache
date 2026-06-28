@@ -1,12 +1,15 @@
+struct vnode;
+
 struct file {
-  enum { FD_NONE, FD_PIPE, FD_INODE, FD_DEVICE } type;
-  int ref; // reference count
+  enum { FD_NONE, FD_PIPE, FD_INODE, FD_DEVICE, FD_VNODE } type;
+  int ref;
   char readable;
   char writable;
-  struct pipe *pipe; // FD_PIPE
-  struct inode *ip;  // FD_INODE and FD_DEVICE
-  uint off;          // FD_INODE
-  short major;       // FD_DEVICE
+  struct pipe *pipe;
+  struct inode *ip;
+  struct vnode *vn;
+  uint off;
+  short major;
 };
 
 #define major(dev)  ((dev) >> 16 & 0xFFFF)

@@ -30,6 +30,11 @@ main()
     pcacheinit();   // page cache
     fileinit();      // file table
     virtio_disk_init(); // emulated hard disk
+
+    vfsinit();
+    procfsinit();
+    tmpfsinit();
+
     userinit();      // first user process
     __sync_synchronize();
     started = 1;

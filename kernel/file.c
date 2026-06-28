@@ -13,6 +13,7 @@
 #include "stat.h"
 #include "proc.h"
 #include "pagecache.h"
+#include "vfs.h"
 
 struct devsw devsw[NDEV];
 struct {
@@ -81,6 +82,12 @@ fileclose(struct file *f)
     iput(ff.ip);
     end_op();
   }
+
+  if(ff.type == FD_VNODE){
+  vfs_fileclose(&ff);
+  return;
+}
+
 }
 
 // Get metadata about file f.
@@ -99,6 +106,11 @@ filestat(struct file *f, uint64 addr)
       return -1;
     return 0;
   }
+
+  if(f->type == FD_VNODE)
+  return vfs_filestat(f, addr);
+
+
   return -1;
 }
 
@@ -118,23 +130,15 @@ fileread(struct file *f, uint64 addr, int n)
     if(f->major < 0 || f->major >= NDEV || !devsw[f->major].read)
       return -1;
     r = devsw[f->major].read(1, addr, n);
+  } else if(f->type == FD_VNODE){
+    r = vfs_fileread(f, addr, n);
   } else if(f->type == FD_INODE){
     ilock(f->ip);
-    int type = f->ip->type;
+    if((r = readi(f->ip, 1, addr, f->off, n)) > 0)
+      f->off += r;
     iunlock(f->ip);
-
-    if(type == T_FILE){
-      r = pcache_read(f->ip, 1, addr, f->off, n);
-      if(r > 0)
-        f->off += r;
-    } else {
-      ilock(f->ip);
-      r = readi(f->ip, 1, addr, f->off, n);
-      if(r > 0)
-        f->off += r;
-      iunlock(f->ip);
-    }
   } else {
+    printf("fileread: unknown file type %d\n", f->type);
     panic("fileread");
   }
 
@@ -155,18 +159,15 @@ filewrite(struct file *f, uint64 addr, int n)
     if(f->major < 0 || f->major >= NDEV || !devsw[f->major].write)
       return -1;
     ret = devsw[f->major].write(1, addr, n);
+  } else if(f->type == FD_VNODE){
+    ret = vfs_filewrite(f, addr, n);
   } else if(f->type == FD_INODE){
-    ilock(f->ip);
-    int type = f->ip->type;
-    iunlock(f->ip);
-
-    if(type == T_FILE){
-      r = pcache_write(f->ip, 1, addr, f->off, n);
-      if(r > 0)
-        f->off += r;
-      return r;
-    }
-
+    // write a few blocks at a time to avoid exceeding
+    // the maximum log transaction size, including
+    // i-node, indirect block, allocation blocks,
+    // and 2 blocks of slop for non-aligned writes.
+    // this really belongs lower down, since writei()
+    // might be writing a device like the console.
     int max = ((MAXOPBLOCKS - 1 - 1 - 2) / 2) * BSIZE;
     int i = 0;
     while(i < n){
@@ -181,11 +182,12 @@ filewrite(struct file *f, uint64 addr, int n)
       iunlock(f->ip);
       end_op();
 
-      if(r != n1)
+      if(r != n1){
+        // error from writei
         break;
+      }
       i += r;
     }
-
     ret = (i == n ? n : -1);
   } else {
     panic("filewrite");
@@ -194,6 +196,7 @@ filewrite(struct file *f, uint64 addr, int n)
   return ret;
 }
 
+   
 int
 filereadat(struct file *f, uint64 addr, int n, uint off)
 {

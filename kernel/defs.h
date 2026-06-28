@@ -188,6 +188,23 @@ int             copyin(pagetable_t, char *, uint64, uint64);
 int             copyinstr(pagetable_t, char *, uint64, uint64);
 pte_t*          walk(pagetable_t, uint64, int);
 
+// vfs.c
+void            vfsinit(void);
+int             vfs_open(char*, int, struct file**);
+int             vfs_mkdir(char*);
+int             vfs_unlink(char*);
+int             vfs_stat(char*, uint64);
+void            vfs_fileclose(struct file*);
+int             vfs_filestat(struct file*, uint64);
+int             vfs_fileread(struct file*, uint64, int);
+int             vfs_filewrite(struct file*, uint64, int);
+
+// procfs.c
+void            procfsinit(void);
+
+// tmpfs.c
+void            tmpfsinit(void);
+
 
 // plic.c
 void            plicinit(void);

@@ -16,6 +16,7 @@
 #include "file.h"
 #include "fcntl.h"
 #include "memlayout.h"
+#include "vfs.h"
 
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
@@ -113,6 +114,7 @@ sys_fstat(void)
 
   if(argfd(0, 0, &f) < 0 || argaddr(1, &st) < 0)
     return -1;
+
   return filestat(f, st);
 }
 
@@ -192,6 +194,9 @@ sys_unlink(void)
 
   if(argstr(0, path, MAXPATH) < 0)
     return -1;
+
+  if(vfs_unlink(path) == 0)
+  return 0; 
 
   begin_op();
   if((dp = nameiparent(path, name)) == 0){
@@ -295,6 +300,21 @@ sys_open(void)
 
   if((n = argstr(0, path, MAXPATH)) < 0 || argint(1, &omode) < 0)
     return -1;
+  
+  struct file *vf;
+  int vfd;
+  int vr;
+
+vr = vfs_open(path, omode, &vf);
+if(vr == 0){
+  if((vfd = fdalloc(vf)) < 0){
+    fileclose(vf);
+    return -1;
+  }
+  return vfd;
+}
+if(vr != VFS_NOTMOUNTED) return -1;
+  
 
   begin_op();
 
@@ -356,14 +376,22 @@ uint64
 sys_mkdir(void)
 {
   char path[MAXPATH];
-  struct inode *ip;
+  int vr;
+
+  if(argstr(0, path, MAXPATH) < 0)
+    return -1;
+
+  vr = vfs_mkdir(path);
+  if(vr == 0)
+    return 0;
+  if(vr != VFS_NOTMOUNTED)
+    return -1;
 
   begin_op();
-  if(argstr(0, path, MAXPATH) < 0 || (ip = create(path, T_DIR, 0, 0)) == 0){
+  if(create(path, T_DIR, 0, 0) == 0){
     end_op();
     return -1;
   }
-  iunlockput(ip);
   end_op();
   return 0;
 }
