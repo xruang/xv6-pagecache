@@ -41,6 +41,17 @@ struct cpu {
 
 extern struct cpu cpus[NCPU];
 
+
+// Shared address-space state.  Threads in the same process each keep
+// their own RISC-V page-table root for their private TRAPFRAME mapping,
+// but those page tables map the same user physical pages.
+struct mm {
+  struct spinlock lock;
+  int ref;
+  uint64 sz;
+};
+
+
 // per-process data for the trap handling code in trampoline.S.
 // sits in a page by itself just under the trampoline page in the
 // user page table. not specially mapped in the kernel page table.
@@ -110,12 +121,17 @@ struct proc {
   // these are private to the process, so p->lock need not be held.
   uint64 kstack;               // Virtual address of kernel stack
   uint64 sz;                   // Size of process memory (bytes)
+  struct mm *mm;               // Shared address-space metadata.
+  int is_thread;               // Non-zero if created by clone().
+  int tgid;                    // Thread-group id; leader's pid.
+  uint64 ustack;               // User stack base supplied to clone().
   pagetable_t pagetable;       // User page table
   struct trapframe *trapframe; // data page for trampoline.S
   struct context context;      // swtch() here to run process
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+ 
 
-  struct vma vmas[NVMA];
+ struct vma vmas[NVMA];
 };

@@ -28,6 +28,13 @@ void* mmap(void*, int, int, int, int, int);
 int munmap(void*, int);
 int pcachestat(struct pcachestat*);
 int pcachereset(void);
+int texit(int) __attribute__((noreturn));
+int clone(void (*)(void*), void*, void*, int);
+int join(int, int*);
+int gettid(void);
+int futex_wait(volatile int*, int);
+int futex_wake(volatile int*, int);
+int futex_requeue(volatile int*, int, volatile int*, int);
 
 // ulib.c
 int stat(const char*, struct stat*);

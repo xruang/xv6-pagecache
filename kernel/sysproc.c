@@ -43,7 +43,7 @@ sys_wait(void)
 uint64
 sys_sbrk(void)
 {
-  int addr;
+  uint64 addr;
   int n;
 
   if(argint(0, &n) < 0)
@@ -52,6 +52,95 @@ sys_sbrk(void)
   if(growproc(n) < 0)
     return -1;
   return addr;
+}
+uint64
+sys_clone(void)
+{
+  uint64 start, arg, stack;
+  int stack_size;
+
+  if(argaddr(0, &start) < 0)
+    return -1;
+  if(argaddr(1, &arg) < 0)
+    return -1;
+  if(argaddr(2, &stack) < 0)
+    return -1;
+  if(argint(3, &stack_size) < 0)
+    return -1;
+  return clone(start, arg, stack, stack_size);
+}
+
+uint64
+sys_join(void)
+{
+  int tid;
+  uint64 status;
+
+  if(argint(0, &tid) < 0)
+    return -1;
+  if(argaddr(1, &status) < 0)
+    return -1;
+  return join(tid, status);
+}
+
+uint64
+sys_texit(void)
+{
+  int status;
+
+  if(argint(0, &status) < 0)
+    return -1;
+  texit(status);
+  return 0;
+}
+
+uint64
+sys_gettid(void)
+{
+  return gettid();
+}
+
+uint64
+sys_futex_wait(void)
+{
+  uint64 uaddr;
+  int val;
+
+  if(argaddr(0, &uaddr) < 0)
+    return -1;
+  if(argint(1, &val) < 0)
+    return -1;
+  return futex_wait(uaddr, val);
+}
+
+uint64
+sys_futex_wake(void)
+{
+  uint64 uaddr;
+  int n;
+
+  if(argaddr(0, &uaddr) < 0)
+    return -1;
+  if(argint(1, &n) < 0)
+    return -1;
+  return futex_wake(uaddr, n);
+}
+
+uint64
+sys_futex_requeue(void)
+{
+  uint64 uaddr1, uaddr2;
+  int nwake, nrequeue;
+
+  if(argaddr(0, &uaddr1) < 0)
+    return -1;
+  if(argint(1, &nwake) < 0)
+    return -1;
+  if(argaddr(2, &uaddr2) < 0)
+    return -1;
+  if(argint(3, &nrequeue) < 0)
+    return -1;
+  return futex_requeue(uaddr1, nwake, uaddr2, nrequeue);
 }
 
 uint64

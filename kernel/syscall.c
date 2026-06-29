@@ -109,7 +109,13 @@ extern uint64 sys_mmap(void);
 extern uint64 sys_munmap(void);
 extern uint64 sys_pcachestat(void);
 extern uint64 sys_pcachereset(void);
-
+extern uint64 sys_clone(void);
+extern uint64 sys_futex_requeue(void);
+extern uint64 sys_futex_wait(void);
+extern uint64 sys_futex_wake(void);
+extern uint64 sys_gettid(void);
+extern uint64 sys_join(void);
+extern uint64 sys_texit(void);
 
 static uint64 (*syscalls[])(void) = {
 [SYS_fork]    sys_fork,
@@ -137,6 +143,13 @@ static uint64 (*syscalls[])(void) = {
 [SYS_munmap] sys_munmap,
 [SYS_pcachestat] sys_pcachestat,
 [SYS_pcachereset] sys_pcachereset,
+[SYS_clone]   sys_clone,
+[SYS_join]    sys_join,
+[SYS_texit]   sys_texit,
+[SYS_gettid]  sys_gettid,
+[SYS_futex_wait]    sys_futex_wait,
+[SYS_futex_wake]    sys_futex_wake,
+[SYS_futex_requeue] sys_futex_requeue,
 };
 
 void

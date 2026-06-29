@@ -37,6 +37,8 @@ OBJS = \
   $K/plic.o \
   $K/virtio_disk.o\
   $K/pagecache.o\
+  $K/futex.o \
+
 
 ifeq ($(LAB),pgtbl)
 OBJS += \
@@ -127,7 +129,8 @@ $U/initcode: $U/initcode.S
 tags: $(OBJS) _init
 	etags *.S *.c
 
-ULIB = $U/ulib.o $U/usys.o $U/printf.o $U/umalloc.o
+ULIB = $U/ulib.o $U/usys.o $U/printf.o $U/umalloc.o 
+UTHREADLIB = $(ULIB) $U/uthread.o
 
 ifeq ($(LAB),$(filter $(LAB), pgtbl lock))
 ULIB += $U/statistics.o
@@ -149,6 +152,16 @@ $U/_forktest: $U/forktest.o $(ULIB)
 	# in order to be able to max out the proc table.
 	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $U/_forktest $U/forktest.o $U/ulib.o $U/usys.o
 	$(OBJDUMP) -S $U/_forktest > $U/forktest.asm
+
+$U/_threadtest: $U/threadtest.o $(UTHREADLIB)
+	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $@ $^
+	$(OBJDUMP) -S $@ > $U/threadtest.asm
+	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/threadtest.sym
+
+$U/_futextest: $U/futextest.o $(UTHREADLIB)
+	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $@ $^
+	$(OBJDUMP) -S $@ > $U/futextest.asm
+	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/futextest.sym
 
 mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
 	gcc $(XCFLAGS) -Werror -Wall -I. -o mkfs/mkfs mkfs/mkfs.c
@@ -183,6 +196,9 @@ UPROGS=\
 	$U/_pcacheevicttest\
 	$U/_pcachebucktest\
 	$U/_pcacheloadtest\
+        $U/_threadtest\
+        $U/_futextest
+
 
 ifeq ($(LAB),$(filter $(LAB), pgtbl lock))
 UPROGS += \

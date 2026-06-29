@@ -60,6 +60,12 @@ void            itrunc(struct inode*);
 int             filepage_load(struct inode*, uint64, char*);
 int             filepage_writeback(struct inode*, uint64, char*);
 
+// futex.c
+void            futexinit(void);
+int             futex_wait(uint64, int);
+int             futex_wake(uint64, int);
+int             futex_requeue(uint64, int, uint64, int);
+
 // pagecache.c
 void            pcacheinit(void);
 void            pcache_stat(struct pcachestat*);
@@ -119,7 +125,11 @@ void            procdump(void);
 int             vma_pagefault(struct proc*, uint64, uint64);
 int             vma_unmap(struct proc*, uint64, uint64);
 void            vma_unmap_all(struct proc*);
-
+void            texit(int);
+int             clone(uint64, uint64, uint64, int);
+int             join(int, uint64);
+int             gettid(void);
+void            proc_freethreadpagetable(pagetable_t, uint64);
 
 // swtch.S
 void            swtch(struct context*, struct context*);
@@ -187,7 +197,10 @@ int             copyout(pagetable_t, uint64, char *, uint64);
 int             copyin(pagetable_t, char *, uint64, uint64);
 int             copyinstr(pagetable_t, char *, uint64, uint64);
 pte_t*          walk(pagetable_t, uint64, int);
-
+void            freewalk(pagetable_t);
+void            uvmunmap_ifpresent(pagetable_t, uint64, uint64, int);
+int             uvmshare(pagetable_t, pagetable_t, uint64);
+int             uvmshare_range(pagetable_t, pagetable_t, uint64, uint64);
 
 // plic.c
 void            plicinit(void);

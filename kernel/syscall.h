@@ -24,3 +24,10 @@
 #define SYS_munmap 23
 #define SYS_pcachestat 24
 #define SYS_pcachereset 25
+#define SYS_clone  26
+#define SYS_join   27
+#define SYS_texit  28
+#define SYS_gettid 29
+#define SYS_futex_wait    30
+#define SYS_futex_wake    31
+#define SYS_futex_requeue 32

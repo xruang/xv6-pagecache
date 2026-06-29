@@ -183,6 +183,32 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
   }
 }
 
+// Like uvmunmap(), but missing leaf PTEs are ignored.  This is useful for
+// thread page tables in trees that already have lazy allocation or mmap holes.
+void
+uvmunmap_ifpresent(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
+{
+  uint64 a;
+  pte_t *pte;
+
+  if((va % PGSIZE) != 0)
+    panic("uvmunmap_ifpresent: not aligned");
+
+  for(a = va; a < va + npages*PGSIZE; a += PGSIZE){
+    if((pte = walk(pagetable, a, 0)) == 0)
+      continue;
+    if((*pte & PTE_V) == 0)
+      continue;
+    if(PTE_FLAGS(*pte) == PTE_V)
+      continue;
+    if(do_free){
+      uint64 pa = PTE2PA(*pte);
+      kfree((void*)pa);
+    }
+    *pte = 0;
+  }
+}
+
 // create an empty user page table.
 // returns 0 if out of memory.
 pagetable_t
@@ -322,6 +348,44 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
  err:
   uvmunmap(new, 0, i / PGSIZE, 1);
   return -1;
+}
+
+// Map the user pages in old into new without copying physical memory.
+// Used by clone(): each kernel thread needs a distinct page-table root
+// for its TRAPFRAME mapping, while all threads share user pages.
+int
+uvmshare_range(pagetable_t old, pagetable_t new, uint64 oldsz, uint64 newsz)
+{
+  pte_t *pte;
+  uint64 pa, i, start, end;
+  uint flags;
+
+  start = PGROUNDUP(oldsz);
+  end = PGROUNDUP(newsz);
+  for(i = start; i < end; i += PGSIZE){
+    if((pte = walk(old, i, 0)) == 0)
+      continue;
+    if((*pte & PTE_V) == 0)
+      continue;
+    if(PTE_FLAGS(*pte) == PTE_V)
+      continue;
+    pa = PTE2PA(*pte);
+    flags = PTE_FLAGS(*pte);
+    if(mappages(new, i, PGSIZE, pa, flags) != 0)
+      goto err;
+  }
+  return 0;
+
+err:
+  if(i > start)
+    uvmunmap_ifpresent(new, start, (i - start) / PGSIZE, 0);
+  return -1;
+}
+
+int
+uvmshare(pagetable_t old, pagetable_t new, uint64 sz)
+{
+  return uvmshare_range(old, new, 0, sz);
 }
 
 // mark a PTE invalid for user access.
