@@ -7,6 +7,7 @@
 #include "syscall.h"
 #include "defs.h"
 #include "pagecache.h"
+#include "vmreclaim.h"
 
 // Fetch the uint64 at addr from the current process.
 int
@@ -109,7 +110,7 @@ extern uint64 sys_mmap(void);
 extern uint64 sys_munmap(void);
 extern uint64 sys_pcachestat(void);
 extern uint64 sys_pcachereset(void);
-
+extern uint64 sys_vmstat(void);
 
 static uint64 (*syscalls[])(void) = {
 [SYS_fork]    sys_fork,
@@ -137,6 +138,7 @@ static uint64 (*syscalls[])(void) = {
 [SYS_munmap] sys_munmap,
 [SYS_pcachestat] sys_pcachestat,
 [SYS_pcachereset] sys_pcachereset,
+[SYS_vmstat] sys_vmstat,
 };
 
 void
@@ -155,4 +157,5 @@ syscall(void)
   }
   // Safe process context: may sleep, so writeback is allowed here.
   pcache_flush_background();
+  
 }

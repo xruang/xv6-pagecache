@@ -17,13 +17,22 @@
 struct devsw devsw[NDEV];
 struct {
   struct spinlock lock;
-  struct file file[NFILE];
+  struct sleeplock flock[NFILE]; 
+ struct file file[NFILE];
 } ftable;
 
 void
 fileinit(void)
 {
   initlock(&ftable.lock, "ftable");
+  for(int i = 0; i < NFILE; i++)
+    initsleeplock(&ftable.flock[i], "file");
+}
+
+static struct sleeplock*
+filelock(struct file *f)
+{
+  return &ftable.flock[f - ftable.file];
 }
 
 // Allocate a file structure.
@@ -119,22 +128,25 @@ fileread(struct file *f, uint64 addr, int n)
       return -1;
     r = devsw[f->major].read(1, addr, n);
   } else if(f->type == FD_INODE){
-    ilock(f->ip);
-    int type = f->ip->type;
-    iunlock(f->ip);
+    struct sleeplock *lk = filelock(f);
 
-    if(type == T_FILE){
-      r = pcache_read(f->ip, 1, addr, f->off, n);
-      if(r > 0)
-        f->off += r;
+    acquiresleep(lk);
+
+        if(addr == 0x12000 && n == 10)
+      printf("before pcache_read: off=%d size=%d type=%d\n",
+             f->off, f->ip->size, f->type);
+
+    r = pcache_read(f->ip, 1, addr, f->off, n);
+
+       if(addr == 0x12000 && n == 10)
+      printf("before pcache_read: off=%d size=%d type=%d\n",
+             f->off, f->ip->size, f->type);
+
+    if(r > 0)
+      f->off += r;
+       
+    releasesleep(lk);
     } else {
-      ilock(f->ip);
-      r = readi(f->ip, 1, addr, f->off, n);
-      if(r > 0)
-        f->off += r;
-      iunlock(f->ip);
-    }
-  } else {
     panic("fileread");
   }
 
@@ -156,38 +168,31 @@ filewrite(struct file *f, uint64 addr, int n)
       return -1;
     ret = devsw[f->major].write(1, addr, n);
   } else if(f->type == FD_INODE){
-    ilock(f->ip);
-    int type = f->ip->type;
-    iunlock(f->ip);
-
-    if(type == T_FILE){
-      r = pcache_write(f->ip, 1, addr, f->off, n);
-      if(r > 0)
-        f->off += r;
-      return r;
-    }
-
-    int max = ((MAXOPBLOCKS - 1 - 1 - 2) / 2) * BSIZE;
+    int max = ((MAXOPBLOCKS-1-1-2) / 2) * BSIZE;
     int i = 0;
+    struct sleeplock *lk = filelock(f);
+
+    acquiresleep(lk);
     while(i < n){
       int n1 = n - i;
       if(n1 > max)
         n1 = max;
 
-      begin_op();
-      ilock(f->ip);
-      if((r = writei(f->ip, 1, addr + i, f->off, n1)) > 0)
+      r = pcache_write(f->ip, 1, addr + i, f->off, n1);
+      if(r > 0)
         f->off += r;
-      iunlock(f->ip);
-      end_op();
 
+      if(r < 0)
+        break;
       if(r != n1)
         break;
+
       i += r;
     }
+    releasesleep(lk);
 
     ret = (i == n ? n : -1);
-  } else {
+    } else {
     panic("filewrite");
   }
 

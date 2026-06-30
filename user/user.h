@@ -1,6 +1,7 @@
 struct stat;
 struct rtcdate;
 struct pcachestat;
+struct vmstat;
 
 // system calls
 int fork(void);
@@ -28,6 +29,7 @@ void* mmap(void*, int, int, int, int, int);
 int munmap(void*, int);
 int pcachestat(struct pcachestat*);
 int pcachereset(void);
+int vmstat(struct vmstat *);
 
 // ulib.c
 int stat(const char*, struct stat*);

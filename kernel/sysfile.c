@@ -16,6 +16,7 @@
 #include "file.h"
 #include "fcntl.h"
 #include "memlayout.h"
+#include "pagecache.h"
 
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
@@ -185,15 +186,18 @@ isdirempty(struct inode *dp)
 uint64
 sys_unlink(void)
 {
-  struct inode *ip, *dp;
+  struct inode *ip, *dp, *dropip;
   struct dirent de;
   char name[DIRSIZ], path[MAXPATH];
   uint off;
+
+  dropip = 0;
 
   if(argstr(0, path, MAXPATH) < 0)
     return -1;
 
   begin_op();
+
   if((dp = nameiparent(path, name)) == 0){
     end_op();
     return -1;
@@ -201,7 +205,6 @@ sys_unlink(void)
 
   ilock(dp);
 
-  // Cannot unlink "." or "..".
   if(namecmp(name, ".") == 0 || namecmp(name, "..") == 0)
     goto bad;
 
@@ -211,6 +214,7 @@ sys_unlink(void)
 
   if(ip->nlink < 1)
     panic("unlink: nlink < 1");
+
   if(ip->type == T_DIR && !isdirempty(ip)){
     iunlockput(ip);
     goto bad;
@@ -219,17 +223,30 @@ sys_unlink(void)
   memset(&de, 0, sizeof(de));
   if(writei(dp, 0, (uint64)&de, off, sizeof(de)) != sizeof(de))
     panic("unlink: writei");
+
   if(ip->type == T_DIR){
     dp->nlink--;
     iupdate(dp);
   }
-  iunlockput(dp);
 
   ip->nlink--;
   iupdate(ip);
+
+  if(ip->nlink == 0)
+    dropip = idup(ip);
+
   iunlockput(ip);
+  iunlockput(dp);
 
   end_op();
+
+  if(dropip){
+    pcache_invalidate_inode(dropip);
+
+    begin_op();
+    iput(dropip);
+    end_op();
+  }
 
   return 0;
 

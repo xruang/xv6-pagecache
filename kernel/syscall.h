@@ -24,3 +24,4 @@
 #define SYS_munmap 23
 #define SYS_pcachestat 24
 #define SYS_pcachereset 25
+#define SYS_vmstat 26

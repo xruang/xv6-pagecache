@@ -1,3 +1,7 @@
+
+#include "vmstat.h"
+
+
 // Saved registers for kernel context switches.
 struct context {
   uint64 ra;
@@ -115,7 +119,8 @@ struct proc {
   struct context context;      // swtch() here to run process
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
-  char name[16];               // Process name (debugging)
+  char name[16];               // Process name (debugging
+  struct vmstat vmstat;
 
   struct vma vmas[NVMA];
 };

@@ -10,6 +10,7 @@
 #include "file.h"
 #include "fcntl.h"
 #include "pagecache.h"
+#include "vmreclaim.h"
 
 struct cpu cpus[NCPU];
 
@@ -118,6 +119,7 @@ allocproc(void)
 
 found:
   p->pid = allocpid();
+  memset(&p->vmstat, 0, sizeof(p->vmstat));
 
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
@@ -256,16 +258,20 @@ int
 growproc(int n)
 {
   uint sz;
+  uint oldsz;
   struct proc *p = myproc();
 
   sz = p->sz;
+  oldsz = sz;
+
   if(n > 0){
-    if((sz = uvmalloc(p->pagetable, sz, sz + n)) == 0) {
+    if((sz = uvmalloc(p->pagetable, sz, sz + n)) == 0)
       return -1;
-    }
+    vm_register_range(p, oldsz, sz);
   } else if(n < 0){
     sz = uvmdealloc(p->pagetable, sz, sz + n);
   }
+
   p->sz = sz;
   return 0;
 }
@@ -457,6 +463,9 @@ vma_unmap_all(struct proc *p)
 
 // Create a new process, copying the parent.
 // Sets up child kernel stack to return as if from fork() system call.
+
+
+
 int
 fork(void)
 {
@@ -464,53 +473,45 @@ fork(void)
   struct proc *np;
   struct proc *p = myproc();
 
-  // Allocate process.
   if((np = allocproc()) == 0){
     return -1;
   }
 
-  // Copy user memory from parent to child.
   if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
     freeproc(np);
     release(&np->lock);
     return -1;
   }
   np->sz = p->sz;
+  vm_register_range(np, 0, np->sz);
 
   np->parent = p;
 
-  // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
 
-  // Cause fork to return 0 in the child.
   np->trapframe->a0 = 0;
 
-  // increment reference counts on open file descriptors.
   for(i = 0; i < NOFILE; i++)
     if(p->ofile[i])
       np->ofile[i] = filedup(p->ofile[i]);
-  
-// Copy mmap metadata. Mapped physical pages live above p->sz, so uvmcopy()
-  // does not copy them. Parent and child fault in their own pages lazily.
-  for(i = 0; i < NVMA; i++){
-    if(p->vmas[i].valid){
-      np->vmas[i] = p->vmas[i];
-      np->vmas[i].file = filedup(p->vmas[i].file);
-    }
-  } 
+  np->cwd = idup(p->cwd);
 
- np->cwd = idup(p->cwd);
+for(i = 0; i < NVMA; i++){
+  np->vmas[i] = p->vmas[i];
+  if(np->vmas[i].valid  && np->vmas[i].file)
+    np->vmas[i].file = filedup(np->vmas[i].file);
+}
 
   safestrcpy(np->name, p->name, sizeof(p->name));
 
   pid = np->pid;
 
   np->state = RUNNABLE;
-
   release(&np->lock);
 
   return pid;
 }
+
 
 // Pass p's abandoned children to init.
 // Caller must hold p->lock.

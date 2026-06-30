@@ -26,5 +26,6 @@ int pcache_write(struct inode *ip, int user_src, uint64 src, uint off, uint n);
 
 void pcache_stat(struct pcachestat *st);
 void pcache_reset(void);
+void pcache_invalidate_inode(struct inode *ip);
 
 #endif

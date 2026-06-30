@@ -170,6 +170,17 @@ pcache_note_clean(void)
   release(&pcache.flushlock);
 }
 
+static void
+pcache_drop_inode_ref(struct inode *ip)
+{
+  if(ip == 0)
+    return;
+
+  begin_op();
+  iput(ip);
+  end_op();
+}
+
 void
 pcacheinit(void)
 {
@@ -264,23 +275,23 @@ int
 pcache_writeback(struct pcache_page *pg)
 {
   int r = 0;
-  int was_dirty = 0;
+  int cleaned = 0;
 
   acquiresleep(&pg->lock);
 
   if(pg->used && pg->valid && pg->dirty){
-    was_dirty = 1;
     r = filepage_writeback(pg->ip, pg->index, pg->mem);
-    if(r >= 0)
+    if(r >= 0){
       pg->dirty = 0;
+      cleaned = 1;
+    }
   }
 
   releasesleep(&pg->lock);
 
-  if(was_dirty && r >= 0)
-  {  pcache_note_clean(); 
-     pcache_stat_inc(&pcache.stat.writeback_pages);
-  }
+  if(cleaned)
+    pcache_note_clean();
+
   return r;
 }
 
@@ -322,12 +333,15 @@ pcache_reclaim_clock(void)
 
     if(pg->dirty){
       // Write dirty victim first, but do not hold bucket lock during I/O.
-      pcache_stat_inc(&pcache.stat.evict_dirty);   
-      pg->ref++;
-      release(&b->lock);
+       pg->ref++;
+       release(&b->lock);
+       release(&pcache.evictlock);
 
-      pcache_writeback(pg);
-      pcache_put(pg);
+       pcache_writeback(pg);
+       pcache_put(pg);
+
+       acquire(&pcache.evictlock);
+
       continue;
     }
 
@@ -348,14 +362,13 @@ pcache_reclaim_clock(void)
     pg->refbit = 0;
 
     release(&b->lock);
+    if(oldip)  pcache_drop_inode_ref(oldip);
+
     victim = pg;
     break;
   }
 
   release(&pcache.evictlock);
-
-  if(oldip)
-    iput(oldip);
 
   return victim;
 }
@@ -424,8 +437,7 @@ retry:
   pcache_stat_bucket_miss(bno);
   pg = pcache_alloc_slot();
  
- if(pg == 0)
-    return 0;
+ if(pg == 0)  return 0;
 
   struct inode *hold = idup(ip);
 
@@ -440,7 +452,8 @@ retry:
       sleep(again, &b->lock);
     release(&b->lock);
 
-    iput(hold);
+   iput(hold);    
+
     pcache_return_free(pg);
 
     acquiresleep(&again->lock);
@@ -539,6 +552,89 @@ pcache_map(struct pcache_page *pg)
   pg->ref++;
   pg->refbit = 1;
   release(&b->lock);
+}
+
+void
+pcache_invalidate_inode(struct inode *ip)
+{
+  struct pcache_page *target;
+  struct inode *oldip;
+  int bno;
+
+  for(;;){
+    target = 0;
+    oldip = 0;
+
+    for(bno = 0; bno < NPCACHE_BUCKET; bno++){
+      struct pcache_bucket *b = &pcache.bucket[bno];
+
+      acquire(&b->lock);
+      for(struct pcache_page *pg = b->head; pg; pg = pg->next){
+        if(pg->used &&
+           pg->ip == ip &&
+           !pg->loading &&
+           pg->ref == 0 &&
+           pg->mapcnt == 0){
+          pg->ref++;       // temporary ref
+          target = pg;
+          break;
+        }
+      }
+      release(&b->lock);
+
+      if(target)
+        break;
+    }
+
+    if(target == 0)
+      return;
+
+    if(target->dirty){
+      if(pcache_writeback(target) < 0){
+        pcache_put(target);
+        return;
+      }
+    }
+
+    bno = target->bno;
+    if(bno < 0 || bno >= NPCACHE_BUCKET){
+      pcache_put(target);
+      continue;
+    }
+
+    struct pcache_bucket *b = &pcache.bucket[bno];
+
+    acquire(&b->lock);
+    if(target->used &&
+       target->ip == ip &&
+       !target->loading &&
+       target->ref == 1 &&
+       target->mapcnt == 0){
+      pcache_remove_locked(b, target);
+
+      oldip = target->ip;
+
+      target->used = 0;
+      target->bno = -1;
+      target->ip = 0;
+      target->index = 0;
+      target->valid = 0;
+      target->dirty = 0;
+      target->loading = 0;
+      target->ref = 0;
+      target->mapcnt = 0;
+      target->refbit = 0;
+
+      release(&b->lock);
+
+      pcache_return_free(target);
+      pcache_drop_inode_ref(oldip);
+      continue;
+    }
+    release(&b->lock);
+
+    pcache_put(target);
+  }
 }
 
 int
@@ -670,12 +766,13 @@ pcache_read(struct inode *ip, int user_dst, uint64 dst, uint off, uint n)
     uint64 index = cur / PGSIZE;
     uint poff = cur % PGSIZE;
     uint m = PGSIZE - poff;
+
     if(m > n - tot)
       m = n - tot;
 
     struct pcache_page *pg = pcache_get(ip, index);
     if(pg == 0)
-      break;
+      return tot > 0 ? tot : -1;
 
     if(either_copyout(user_dst, dst + tot, pcache_kva(pg) + poff, m) < 0){
       pcache_unlock(pg);
@@ -713,7 +810,7 @@ pcache_write(struct inode *ip, int user_src, uint64 src, uint off, uint n)
 
     struct pcache_page *pg = pcache_get(ip, index);
     if(pg == 0)
-      break;
+      return tot > 0 ? tot : -1;
 
     if(either_copyin(pcache_kva(pg) + poff, user_src, src + tot, m) < 0){
       pcache_unlock(pg);

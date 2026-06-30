@@ -344,6 +344,13 @@ sfence_vma()
 #define PTE_W (1L << 2)
 #define PTE_X (1L << 3)
 #define PTE_U (1L << 4) // 1 -> user can access
+#define PTE_G (1L << 5)
+#define PTE_A (1L << 6) // accessed
+#define PTE_D (1L << 7) // dirty
+
+#define PTE_SWAP (1L << 8)
+
+#define PTE_PGSHIFT 10
 
 // shift a physical address to the right place for a PTE.
 #define PA2PTE(pa) ((((uint64)pa) >> 12) << 10)
@@ -365,3 +372,24 @@ sfence_vma()
 
 typedef uint64 pte_t;
 typedef uint64 *pagetable_t; // 512 PTEs
+
+
+static inline int
+pte_isswap(uint64 pte)
+{
+  return (pte & PTE_V) == 0 && (pte & PTE_SWAP);
+}
+
+static inline int
+pte_swap_slot(uint64 pte)
+{
+  return pte >> PTE_PGSHIFT;
+}
+
+static inline uint64
+make_swap_pte(int slot, uint64 flags)
+{
+  return ((uint64)slot << PTE_PGSHIFT) |
+         PTE_SWAP |
+         (flags & (PTE_R | PTE_W | PTE_X | PTE_U));
+}

@@ -40,3 +40,4 @@ entry("mmap");
 entry("munmap");
 entry("pcachestat");
 entry("pcachereset");
+entry("vmstat");

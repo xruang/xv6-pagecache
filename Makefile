@@ -37,6 +37,8 @@ OBJS = \
   $K/plic.o \
   $K/virtio_disk.o\
   $K/pagecache.o\
+  $K/swap.o \
+  $K/vmreclaim.o \
 
 ifeq ($(LAB),pgtbl)
 OBJS += \
@@ -183,6 +185,8 @@ UPROGS=\
 	$U/_pcacheevicttest\
 	$U/_pcachebucktest\
 	$U/_pcacheloadtest\
+ 	$U/_swaptest\
+ 	$U/_wstest
 
 ifeq ($(LAB),$(filter $(LAB), pgtbl lock))
 UPROGS += \
@@ -249,6 +253,11 @@ endif
 
 fs.img: mkfs/mkfs README $(UEXTRA) $(UPROGS)
 	mkfs/mkfs fs.img README $(UEXTRA) $(UPROGS)
+	@fsblocks=$$(awk '/#define FSSIZE/{print $$3}' kernel/param.h); \
+	swap=$$(awk '/#define NSWAP/{print $$3}' kernel/param.h); \
+	swapblocks=$$((swap * 4096 / 512)); \
+	total=$$((fsblocks + swapblocks)); \
+	dd if=/dev/zero of=fs.img bs=512 seek=$$((total - 1)) count=1 conv=notrunc 2>/dev/null
 
 -include kernel/*.d user/*.d
 

@@ -8,6 +8,8 @@
 #include "proc.h"
 #include "pcachestat.h"
 #include "pagecache.h"
+#include "vmreclaim.h"
+#include "vmstat.h"
 
 uint64
 sys_exit(void)
@@ -118,5 +120,23 @@ uint64
 sys_pcachereset(void)
 {
   pcache_reset();
+  return 0;
+}
+
+uint64
+sys_vmstat(void)
+{
+  uint64 addr;
+  struct proc *p = myproc();
+  struct vmstat st;
+
+  if(argaddr(0, &addr) < 0)
+    return -1;
+
+  vm_sample_workingset(p);
+  st = p->vmstat;
+
+  if(copyout(p->pagetable, addr, (char *)&st, sizeof(st)) < 0)
+    return -1;
   return 0;
 }

@@ -132,6 +132,25 @@ void            release(struct spinlock*);
 void            push_off(void);
 void            pop_off(void);
 
+// swap.c
+void            swapinit(void);
+int             swap_alloc(void);
+void            swap_ref(int);
+void            swap_free(int);
+int             swap_write(int, char *);
+int             swap_read(int, char *);
+
+// vmreclaim.c
+void            vmreclaiminit(void);
+char*           vm_kalloc_user(void);
+void            vm_page_register_anon(struct proc *, uint64, char *);
+void            vm_page_unregister(char *);
+void            vm_register_range(struct proc *, uint64, uint64);
+int             vm_reclaim(struct proc *, int);
+int             vm_handle_swap_fault(struct proc *, uint64, int);
+int             vm_ensure_user_page(pagetable_t, uint64, int);
+void            vm_sample_workingset(struct proc *);
+
 // sleeplock.c
 void            acquiresleep(struct sleeplock*);
 void            releasesleep(struct sleeplock*);
@@ -154,6 +173,9 @@ int             argaddr(int, uint64 *);
 int             fetchstr(uint64, char*, int);
 int             fetchaddr(uint64, uint64*);
 void            syscall();
+
+// sysproc.c
+uint64          sys_vmstat(void);
 
 // trap.c
 extern uint     ticks;

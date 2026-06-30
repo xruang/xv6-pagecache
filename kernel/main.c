@@ -27,9 +27,14 @@ main()
     plicinithart();  // ask PLIC for device interrupts
     binit();         // buffer cache
     iinit();         // inode cache
-    pcacheinit();   // page cache
     fileinit();      // file table
     virtio_disk_init(); // emulated hard disk
+  
+    pcacheinit();   // page cache
+
+    swapinit();
+    vmreclaiminit();
+
     userinit();      // first user process
     __sync_synchronize();
     started = 1;

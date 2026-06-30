@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "vmreclaim.h"
 
 struct spinlock tickslock;
 uint ticks;
@@ -68,8 +69,15 @@ usertrap(void)
   } else if(r_scause() == 12 ||
             r_scause() == 13 ||
             r_scause() == 15){
-    if(vma_pagefault(p, r_stval(), r_scause()) < 0)
-      p->killed = 1;
+    int is_store = r_scause() == 15;
+    uint64 va = r_stval();
+
+    p->vmstat.faults++;
+
+    if(vm_handle_swap_fault(p, va, is_store) < 0){
+      if(vma_pagefault(p, va, r_scause()) < 0)
+        p->killed = 1;
+    }
   } else if((which_dev = devintr()) != 0){
     // ok
   } else {
