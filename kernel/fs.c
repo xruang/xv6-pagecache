@@ -404,6 +404,66 @@ bmap(struct inode *ip, uint bn)
   panic("bmap: out of range");
 }
 
+int
+filepage_alloc_range(struct inode *ip, uint off, uint n)
+{
+  uint tot = 0;
+
+  if(off > MAXFILE * BSIZE || off + n < off || off + n > MAXFILE * BSIZE)
+    return -1;
+
+  while(tot < n){
+    uint cur = off + tot;
+    uint m = BSIZE - (cur % BSIZE);
+
+    if(m > n - tot)
+      m = n - tot;
+
+    begin_op();
+    ilock(ip);
+
+    if(bmap(ip, cur / BSIZE) == 0){
+      iunlock(ip);
+      end_op();
+      return -1;
+    }
+
+    iupdate(ip);
+
+    iunlock(ip);
+    end_op();
+
+    tot += m;
+  }
+
+  return 0;
+}
+
+static uint
+bmap_lookup(struct inode *ip, uint bn)
+{
+  uint addr, *a;
+  struct buf *bp;
+
+  if(bn < NDIRECT)
+    return ip->addrs[bn];
+
+  bn -= NDIRECT;
+  if(bn < NINDIRECT){
+    addr = ip->addrs[NDIRECT];
+    if(addr == 0)
+      return 0;
+
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    addr = a[bn];
+    brelse(bp);
+    return addr;
+  }
+
+  return 0;
+}
+
 // Truncate inode (discard contents).
 // Caller must hold ip->lock.
 void
@@ -675,13 +735,13 @@ nameiparent(char *path, char *name)
 
 
 int
-filepage_load(struct inode *ip, uint64 page_index, char *dst)
+filepage_load(struct inode *ip, uint64 index, char *mem)
 {
-  uint64 off = page_index * PGSIZE;
+  uint off = index * PGSIZE;
   uint tot = 0;
   uint n;
 
-  memset(dst, 0, PGSIZE);
+  memset(mem, 0, PGSIZE);
 
   ilock(ip);
 
@@ -690,22 +750,27 @@ filepage_load(struct inode *ip, uint64 page_index, char *dst)
     return 0;
   }
 
-  n = ip->size - off;
-  if(n > PGSIZE)
-    n = PGSIZE;
+  n = PGSIZE;
+  if(off + n > ip->size)
+    n = ip->size - off;
 
   while(tot < n){
-    uint64 foff = off + tot;
-    uint bn = bmap(ip, foff / BSIZE);
-    struct buf *bp = bread(ip->dev, bn);
-
-    uint boff = foff % BSIZE;
+    uint cur = off + tot;
+    uint bn = cur / BSIZE;
+    uint boff = cur % BSIZE;
     uint m = BSIZE - boff;
+    uint addr;
+    struct buf *bp;
+
     if(m > n - tot)
       m = n - tot;
 
-    memmove(dst + tot, bp->data + boff, m);
-    brelse(bp);
+    addr = bmap_lookup(ip, bn);
+    if(addr != 0){
+      bp = bread(ip->dev, addr);
+      memmove(mem + tot, bp->data + boff, m);
+      brelse(bp);
+    }
 
     tot += m;
   }
@@ -714,44 +779,62 @@ filepage_load(struct inode *ip, uint64 page_index, char *dst)
   return 0;
 }
 
+
+
 int
-filepage_writeback(struct inode *ip, uint64 page_index, char *src)
+filepage_writeback(struct inode *ip, uint64 index, char *mem)
 {
-  uint64 off = page_index * PGSIZE;
+  uint off = index * PGSIZE;
   uint tot = 0;
-  uint n;
 
-  begin_op();
-  ilock(ip);
+  for(;;){
+    uint n;
+    uint cur;
+    uint bn;
+    uint boff;
+    uint m;
+    uint addr;
+    struct buf *bp;
 
-  if(off >= ip->size){
-    iunlock(ip);
-    end_op();
-    return 0;
-  }
+    begin_op();
+    ilock(ip);
 
-  n = ip->size - off;
-  if(n > PGSIZE)
+    if(off + tot >= ip->size){
+      iunlock(ip);
+      end_op();
+      break;
+    }
+
     n = PGSIZE;
+    if(off + n > ip->size)
+      n = ip->size - off;
 
-  while(tot < n){
-    uint64 foff = off + tot;
-    uint bn = bmap(ip, foff / BSIZE);
-    struct buf *bp = bread(ip->dev, bn);
-
-    uint boff = foff % BSIZE;
-    uint m = BSIZE - boff;
+    cur = off + tot;
+    bn = cur / BSIZE;
+    boff = cur % BSIZE;
+    m = BSIZE - boff;
     if(m > n - tot)
       m = n - tot;
 
-    memmove(bp->data + boff, src + tot, m);
+    addr = bmap_lookup(ip, bn);
+	if(addr == 0){
+ 	 iunlock(ip);
+  end_op();
+  return -1;
+}
+    bp = bread(ip->dev, addr);
+    memmove(bp->data + boff, mem + tot, m);
     log_write(bp);
     brelse(bp);
 
+ 
+    iunlock(ip);
+    end_op();
+
     tot += m;
+    if(tot >= n)
+      break;
   }
 
-  iunlock(ip);
-  end_op();
   return 0;
 }

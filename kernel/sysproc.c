@@ -67,6 +67,7 @@ sys_clone(void)
     return -1;
   if(argint(3, &stack_size) < 0)
     return -1;
+
   return clone(start, arg, stack, stack_size);
 }
 

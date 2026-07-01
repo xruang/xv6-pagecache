@@ -59,6 +59,7 @@ int             writei(struct inode*, int, uint64, uint, uint);
 void            itrunc(struct inode*);
 int             filepage_load(struct inode*, uint64, char*);
 int             filepage_writeback(struct inode*, uint64, char*);
+int             filepage_alloc_range(struct inode*, uint, uint);
 
 // futex.c
 void            futexinit(void);
@@ -68,8 +69,11 @@ int             futex_requeue(uint64, int, uint64, int);
 
 // pagecache.c
 void            pcacheinit(void);
-void            pcache_stat(struct pcachestat*);
-void            pcache_reset(void);
+int             pcache_read(struct inode*, int, uint64, uint, uint);
+int             pcache_write(struct inode*, int, uint64, uint, uint);
+int             pcache_flush_inode(struct inode*);
+void            pcache_flush_all(void);
+int             pcache_discard_inode(struct inode*);
 
 // ramdisk.c
 void            ramdiskinit(void);

@@ -39,12 +39,11 @@ uthread_create(uthread_t *t, void (*fn)(void *), void *arg)
   struct uthread_start *st;
   int tid;
 
-  if(t == 0 || fn == 0)
+  if(t == 0)
     return -1;
 
   raw = malloc(UTHREAD_STACK_SIZE + UTHREAD_STACK_PAGE);
-  if(raw == 0)
-    return -1;
+  if(raw == 0)  return -1;
 
   aligned = ((uint64)raw + UTHREAD_STACK_PAGE - 1) &
             ~((uint64)UTHREAD_STACK_PAGE - 1);
@@ -53,6 +52,7 @@ uthread_create(uthread_t *t, void (*fn)(void *), void *arg)
   st = (struct uthread_start*)aligned;
   st->fn = fn;
   st->arg = arg;
+
 
   tid = clone(uthread_boot, st, (void*)aligned, UTHREAD_STACK_SIZE);
   if(tid < 0){

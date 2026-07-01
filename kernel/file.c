@@ -18,13 +18,27 @@ struct devsw devsw[NDEV];
 struct {
   struct spinlock lock;
   struct file file[NFILE];
+  struct sleeplock offlock[NFILE];
 } ftable;
+
+static struct sleeplock*
+fileofflock(struct file *f)
+{
+  int i = f - ftable.file;
+  if(i < 0 || i >= NFILE)
+    panic("fileofflock");
+  return &ftable.offlock[i];
+}
+
 
 void
 fileinit(void)
 {
   initlock(&ftable.lock, "ftable");
+  for(int i = 0; i < NFILE; i++)
+    initsleeplock(&ftable.offlock[i], "fileoff");
 }
+
 
 // Allocate a file structure.
 struct file*
@@ -43,6 +57,7 @@ filealloc(void)
   release(&ftable.lock);
   return 0;
 }
+
 
 // Increment ref count for file f.
 struct file*
@@ -77,6 +92,22 @@ fileclose(struct file *f)
   if(ff.type == FD_PIPE){
     pipeclose(ff.pipe, ff.writable);
   } else if(ff.type == FD_INODE || ff.type == FD_DEVICE){
+    if(ff.type == FD_INODE){
+      int type;
+      int nlink;
+
+      ilock(ff.ip);
+      type = ff.ip->type;
+      nlink = ff.ip->nlink;
+      iunlock(ff.ip);
+
+      if(type == T_FILE){
+        pcache_flush_inode(ff.ip);
+        if(nlink == 0)
+          pcache_discard_inode(ff.ip);
+      }
+    }
+
     begin_op();
     iput(ff.ip);
     end_op();
@@ -119,14 +150,18 @@ fileread(struct file *f, uint64 addr, int n)
       return -1;
     r = devsw[f->major].read(1, addr, n);
   } else if(f->type == FD_INODE){
+    int type;
+
     ilock(f->ip);
-    int type = f->ip->type;
+    type = f->ip->type;
     iunlock(f->ip);
 
     if(type == T_FILE){
+      acquiresleep(fileofflock(f));
       r = pcache_read(f->ip, 1, addr, f->off, n);
       if(r > 0)
         f->off += r;
+      releasesleep(fileofflock(f));
     } else {
       ilock(f->ip);
       r = readi(f->ip, 1, addr, f->off, n);
@@ -140,6 +175,7 @@ fileread(struct file *f, uint64 addr, int n)
 
   return r;
 }
+
 
 int
 filewrite(struct file *f, uint64 addr, int n)
@@ -156,19 +192,41 @@ filewrite(struct file *f, uint64 addr, int n)
       return -1;
     ret = devsw[f->major].write(1, addr, n);
   } else if(f->type == FD_INODE){
+    int type;
+
     ilock(f->ip);
-    int type = f->ip->type;
+    type = f->ip->type;
     iunlock(f->ip);
 
     if(type == T_FILE){
-      r = pcache_write(f->ip, 1, addr, f->off, n);
-      if(r > 0)
+      int max = ((MAXOPBLOCKS - 1 - 1 - 2) / 2) * BSIZE;
+      int i = 0;
+
+      acquiresleep(fileofflock(f));
+
+      while(i < n){
+        int n1 = n - i;
+        if(n1 > max)
+          n1 = max;
+
+        r = pcache_write(f->ip, 1, addr + i, f->off, n1);
+        if(r <= 0)
+          break;
+
         f->off += r;
-      return r;
+        i += r;
+
+        if(r != n1)
+          break;
+      }
+
+      releasesleep(fileofflock(f));
+      return i == n ? n : -1;
     }
 
     int max = ((MAXOPBLOCKS - 1 - 1 - 2) / 2) * BSIZE;
     int i = 0;
+
     while(i < n){
       int n1 = n - i;
       if(n1 > max)

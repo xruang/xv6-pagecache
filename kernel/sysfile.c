@@ -182,6 +182,7 @@ isdirempty(struct inode *dp)
   return 1;
 }
 
+
 uint64
 sys_unlink(void)
 {
@@ -189,11 +190,14 @@ sys_unlink(void)
   struct dirent de;
   char name[DIRSIZ], path[MAXPATH];
   uint off;
+  int type;
+  int dropcache;
 
   if(argstr(0, path, MAXPATH) < 0)
     return -1;
 
   begin_op();
+
   if((dp = nameiparent(path, name)) == 0){
     end_op();
     return -1;
@@ -201,36 +205,49 @@ sys_unlink(void)
 
   ilock(dp);
 
-  // Cannot unlink "." or "..".
   if(namecmp(name, ".") == 0 || namecmp(name, "..") == 0)
     goto bad;
 
   if((ip = dirlookup(dp, name, &off)) == 0)
     goto bad;
+
   ilock(ip);
 
   if(ip->nlink < 1)
     panic("unlink: nlink < 1");
+
   if(ip->type == T_DIR && !isdirempty(ip)){
     iunlockput(ip);
     goto bad;
   }
 
+  type = ip->type;
+
   memset(&de, 0, sizeof(de));
   if(writei(dp, 0, (uint64)&de, off, sizeof(de)) != sizeof(de))
     panic("unlink: writei");
+
   if(ip->type == T_DIR){
     dp->nlink--;
     iupdate(dp);
   }
+
   iunlockput(dp);
 
   ip->nlink--;
+  dropcache = (type == T_FILE && ip->nlink == 0);
   iupdate(ip);
-  iunlockput(ip);
-
+  iunlock(ip);
   end_op();
 
+  if(dropcache){
+    pcache_flush_inode(ip);
+    pcache_discard_inode(ip);
+  }
+
+  begin_op();
+  iput(ip);
+  end_op();
   return 0;
 
 bad:
@@ -323,6 +340,15 @@ sys_open(void)
     return -1;
   }
 
+
+  if((omode & O_TRUNC) && ip->type == T_FILE){
+    iunlock(ip);
+    pcache_discard_inode(ip);
+    ilock(ip);
+    itrunc(ip);
+  }
+
+
   if((f = filealloc()) == 0 || (fd = fdalloc(f)) < 0){
     if(f)
       fileclose(f);
@@ -341,10 +367,6 @@ sys_open(void)
   f->ip = ip;
   f->readable = !(omode & O_WRONLY);
   f->writable = (omode & O_WRONLY) || (omode & O_RDWR);
-
-  if((omode & O_TRUNC) && ip->type == T_FILE){
-    itrunc(ip);
-  }
 
   iunlock(ip);
   end_op();

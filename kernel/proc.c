@@ -22,16 +22,15 @@ struct spinlock pid_lock;
 
 extern void forkret(void);
 static void wakeup1(struct proc *chan);
-static void freeproc(struct proc *p);
+//static void freeproc(struct proc *p);
 
 extern char trampoline[]; // trampoline.S
 
 struct proc_reap;
 static void wakeup1(struct proc *chan);
-static void freeproc(struct proc *p);
 static void freeproc_detach(struct proc *p, struct proc_reap *r);
 static void freeproc_finish(struct proc_reap *r);
-
+static void freeproc_release(struct proc *p);
 struct proc_reap {
   struct trapframe *trapframe;
   pagetable_t pagetable;
@@ -202,8 +201,7 @@ found:
   // An empty user page table.
   p->pagetable = proc_pagetable(p);
   if(p->pagetable == 0){
-    freeproc(p);
-    release(&p->lock);
+    freeproc_release(p);
     return 0;
   }
 
@@ -219,13 +217,16 @@ found:
 // free a proc structure and the data hanging from it,
 // including user pages.
 // p->lock must be held.
+
+
 static void
-freeproc(struct proc *p)
+freeproc_release(struct proc *p)
 {
   struct proc_reap r;
 
   memset(&r, 0, sizeof(r));
   freeproc_detach(p, &r);
+  release(&p->lock);
   freeproc_finish(&r);
 }
 
@@ -630,8 +631,7 @@ fork(void)
 
   // Copy user memory from parent to child.
   if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
-    freeproc(np);
-    release(&np->lock);
+    freeproc_release(np);
     return -1;
   }
   np->sz = p->sz;
@@ -660,7 +660,7 @@ fork(void)
     }
   } 
 
- np->cwd = idup(p->cwd);
+  np->cwd = idup(p->cwd);
 
   safestrcpy(np->name, p->name, sizeof(p->name));
 
@@ -693,15 +693,25 @@ clone(uint64 start, uint64 arg, uint64 stack, int stack_size)
   struct proc *np;
   struct proc *p = myproc();
 
-  if(start >= MAXVA)
-    return -1;
-  if(stack_size < PGSIZE || (stack % 16) != 0)
-    return -1;
-  if(!valid_user_range(stack, stack_size))
-    return -1;
+printf("clone: enter start=%p stack=%p size=%d sz=%p\n",
+       start, stack, stack_size, myproc()->sz);
 
-  if((np = allocproc()) == 0)
-    return -1;
+ if(start >= MAXVA){
+  printf("clone fail 1: bad start\n");
+  return -1;
+}
+if(stack_size < PGSIZE || (stack % 16) != 0){
+  printf("clone fail 2: bad stack align/size\n");
+  return -1;
+}
+if(!valid_user_range(stack, stack_size)){
+  printf("clone fail 3: bad stack range\n");
+  return -1;
+}
+if((np = allocproc()) == 0){
+  printf("clone fail 4: allocproc\n");
+  return -1;
+}
 
   oldpt = np->pagetable;
   oldmm = np->mm;
@@ -720,8 +730,7 @@ clone(uint64 start, uint64 arg, uint64 stack, int stack_size)
     if(mmput(np->mm, &dummy))
       kfree((void*)np->mm);
     np->mm = 0;
-    freeproc(np);
-    release(&np->lock);
+    freeproc_release(np);
     return -1;
   }
   if(uvmshare(p->pagetable, np->pagetable, sz) < 0){
@@ -731,8 +740,7 @@ clone(uint64 start, uint64 arg, uint64 stack, int stack_size)
     if(mmput(np->mm, &dummy))
       kfree((void*)np->mm);
     np->mm = 0;
-    freeproc(np);
-    release(&np->lock);
+    freeproc_release(np);
     return -1;
   }
   np->sz = sz;
@@ -786,6 +794,7 @@ join(int tid, uint64 status_addr)
           memset(&reap, 0, sizeof(reap));
           pid = np->pid;
           status = np->xstate;
+
           if(status_addr != 0 &&
              copyout(p->pagetable, status_addr, (char *)&status,
                      sizeof(status)) < 0){
@@ -1048,6 +1057,13 @@ sched(void)
   int intena;
   struct proc *p = myproc();
 
+if(mycpu()->noff != 1){
+  printf("sched locks: pid=%d name=%s state=%d chan=%p noff=%d\n",
+         p->pid, p->name, p->state, p->chan, mycpu()->noff);
+  panic("sched locks");
+}
+
+
   if(!holding(&p->lock))
     panic("sched p->lock");
   if(mycpu()->noff != 1)
@@ -1056,6 +1072,7 @@ sched(void)
     panic("sched running");
   if(intr_get())
     panic("sched interruptible");
+
 
   intena = mycpu()->intena;
   swtch(&p->context, &mycpu()->context);
