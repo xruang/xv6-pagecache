@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>文件 I/O 与统一 Page Cache</title>
+  <style>
+:root {
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #1f2937;
+  --muted: #667085;
+  --soft: #e7edf5;
+  --softer: #f8fafc;
+  --accent: #2f6fed;
+  --accent-soft: #eaf1ff;
+  --code-bg: #0f172a;
+  --code-ink: #e5e7eb;
+  --callout-bg: #fff8e6;
+  --callout-border: #f3c969;
+  --shadow: 0 20px 60px rgba(31, 41, 55, 0.10);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background:
+    radial-gradient(circle at top left, rgba(47,111,237,0.12), transparent 34rem),
+    linear-gradient(180deg, #f7faff 0%, var(--bg) 44%, #eef3f9 100%);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.78;
+}
+.page {
+  width: min(1120px, calc(100% - 40px));
+  margin: 0 auto;
+  padding: 42px 0 64px;
+}
+.hero {
+  position: relative;
+  overflow: hidden;
+  padding: 34px 38px;
+  border: 1px solid rgba(47,111,237,0.18);
+  border-radius: 26px;
+  background: linear-gradient(135deg, rgba(255,255,255,0.96), rgba(234,241,255,0.92));
+  box-shadow: var(--shadow);
+}
+.hero::after {
+  content: "";
+  position: absolute;
+  right: -80px;
+  top: -80px;
+  width: 220px;
+  height: 220px;
+  border-radius: 999px;
+  background: rgba(47,111,237,0.10);
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: #2458bd;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+h1 {
+  margin: 14px 0 8px;
+  font-size: clamp(30px, 4vw, 46px);
+  line-height: 1.18;
+  letter-spacing: -0.04em;
+}
+.subtitle {
+  max-width: 720px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 17px;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+  margin-top: 24px;
+}
+.toc {
+  position: sticky;
+  top: 24px;
+  padding: 18px;
+  border: 1px solid var(--soft);
+  border-radius: 18px;
+  background: rgba(255,255,255,0.86);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 32px rgba(31,41,55,0.08);
+}
+.toc-title {
+  margin-bottom: 10px;
+  color: #344054;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: .08em;
+}
+.toc a {
+  display: block;
+  padding: 7px 8px;
+  border-radius: 10px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.toc a:hover { background: var(--accent-soft); color: #1f4fb5; }
+.toc .toc-l3 { padding-left: 18px; font-size: 13px; }
+.article {
+  padding: 36px 42px 42px;
+  border: 1px solid var(--soft);
+  border-radius: 24px;
+  background: rgba(255,255,255,0.94);
+  box-shadow: var(--shadow);
+}
+.article > *:first-child { margin-top: 0; }
+h2, h3, h4 {
+  color: #111827;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+h2 {
+  margin: 2.2em 0 0.75em;
+  padding-top: 0.35em;
+  font-size: 1.72rem;
+  border-top: 1px solid var(--soft);
+}
+h2:first-child { border-top: 0; padding-top: 0; }
+h3 { margin: 1.65em 0 0.65em; font-size: 1.24rem; }
+h4 { margin: 1.35em 0 0.55em; font-size: 1.08rem; }
+p { margin: 0.7em 0 1em; }
+ul, ol { margin: 0.5em 0 1.1em; padding-left: 1.45em; }
+li { margin: 0.28em 0; }
+li::marker { color: var(--accent); }
+code:not(pre code) {
+  padding: 0.15em 0.42em;
+  border: 1px solid #e3e8ef;
+  border-radius: 7px;
+  background: #f6f8fb;
+  color: #b42318;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.92em;
+}
+pre.code-flow {
+  margin: 1em 0 1.4em;
+  padding: 18px 20px;
+  overflow-x: auto;
+  border: 1px solid rgba(15,23,42,0.92);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #111827, #0f172a);
+  color: var(--code-ink);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.08), 0 10px 30px rgba(15,23,42,0.14);
+}
+pre code {
+  display: block;
+  min-width: max-content;
+  color: inherit;
+  background: transparent;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 14px;
+  line-height: 1.68;
+  tab-size: 4;
+  white-space: pre;
+}
+.callout {
+  margin: 1.6em 0;
+  padding: 22px 24px;
+  border: 1px solid var(--callout-border);
+  border-left: 7px solid var(--callout-border);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #fffaf0, var(--callout-bg));
+  box-shadow: 0 14px 34px rgba(180, 125, 13, 0.10);
+}
+.callout > p:first-child {
+  margin: 0 0 0.2em;
+  font-size: 1.34rem;
+  line-height: 1;
+}
+.callout h3 {
+  margin-top: 0.45em;
+}
+.callout pre.code-flow {
+  background: #1f2937;
+  border-color: #1f2937;
+}
+.table-wrap {
+  margin: 1.2em 0 0.8em;
+  overflow-x: auto;
+  border: 1px solid var(--soft);
+  border-radius: 16px;
+  background: var(--paper);
+}
+table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+th, td {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--soft);
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  position: sticky;
+  top: 0;
+  background: #f1f5fb;
+  color: #344054;
+  font-weight: 800;
+}
+tr:nth-child(even) td { background: #fbfdff; }
+tr:last-child td { border-bottom: 0; }
+.footer-note {
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+@media (max-width: 860px) {
+  .page { width: min(100% - 24px, 1120px); padding-top: 18px; }
+  .hero { padding: 26px 24px; border-radius: 22px; }
+  .layout { grid-template-columns: 1fr; }
+  .toc { position: static; }
+  .article { padding: 28px 22px; }
+  table { min-width: 700px; }
+}
+@media print {
+  body { background: #fff; }
+  .hero, .article, .toc { box-shadow: none; }
+  .layout { display: block; }
+  .toc { display: none; }
+  .page { width: 100%; padding: 0; }
+}
+</style>
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <h1>文件 I/O 与统一 Page Cache</h1>
+      <p class="subtitle">整理 read/write、mmap lab 与统一 page cache 后的文件读取链路，便于对比缓存路径和数据流。</p>
+    </header>
+    <div class="layout">
+      <nav class="toc" aria-label="目录"><div class="toc-title">目录</div><a class="toc-l2" href="#背景">背景</a><a class="toc-l3" href="#最初的xv6的read和write链路">最初的xv6的read和write链路</a><a class="toc-l3" href="#mmap-lab完成的改进">mmap lab完成的改进</a><a class="toc-l3" href="#补充背景">补充背景</a><a class="toc-l2" href="#统一-page-cache-后">统一 page cache 后</a></nav>
+      <article class="article">
+        <h2 id="背景">背景</h2>
+<h3 id="最初的xv6的read和write链路">最初的xv6的read和write链路</h3>
+<pre class="jsx code-flow"><code class="">用户缓冲区 buf
+    ↑↓ read()/write() 系统调用
+内核文件系统
+    ↑↓
+buffer cache
+    ↑↓
+磁盘块</code></pre>
+<h3 id="mmap-lab完成的改进">mmap lab完成的改进</h3>
+<p><code>mmap()</code>调用后，先在进程里记录一段“文件到虚拟地址”的映射关系，但不马上读文件内容。链路如下</p>
+<pre class="jsx code-flow"><code class="">mmap()
+  ↓
+只建立 VMA 记录
+  ↓
+用户第一次访问映射地址
+  ↓
+触发 page fault
+  ↓
+usertrap() 处理缺页异常
+  ↓
+根据 VMA 找到对应文件
+  ↓
+分配物理页
+  ↓
+从文件中 readi() 读入内容
+  ↓
+mappages() 建立页表映射
+  ↓
+用户程序继续运行</code></pre>
+<ul>
+<li>相应的实现<code>munmap()</code> ，根据 <code>addr</code>
+找到进程的某个 <code>VMA</code>，解除映射并将内存内容写回文件。</li>
+<li><code>fork()</code>创建进程时，子进程需要知道自己的mmap区域。</li>
+<li><code>exit()</code>退出进程时，要解除所有mmap区域。</li>
+</ul>
+<div class="callout">
+<p>🗒️</p>
+<h3 id="补充背景">补充背景</h3>
+<p>在mmap lab基础上，xv6的文件I/O主要经过block buffer cache，而
+<code>mmap()</code>
+通常是另一套路径，是把某个文件的内容映射到用户虚拟地址空间，当用户态读取触发缺页异常时，会重新分配一页。</p>
+<p>所以read和mmap虽然都可以读取同一个文件的内容，但是链路不一致，容易重复缓存。</p>
+<p>原始xv6普通文件的读取链路：</p>
+<pre class="jsx code-flow"><code class="">user read(fd, buf, n)
+        ↓
+sys_read()
+        ↓
+fileread()
+        ↓
+readi(ip, user_dst, dst, off, n)
+        ↓
+ilock(ip)
+        ↓
+根据 off 找到文件逻辑块号
+        ↓
+bmap(ip, logical_block_no)
+        ↓
+得到磁盘块号 disk_block_no
+        ↓
+bread(dev, disk_block_no)
+        ↓
+buffer cache 查找 1KB block
+        ↓
+如果 miss，virtio_disk_rw() 从磁盘读入 buf-&gt;data
+        ↓
+memmove/copyout 到用户 buf
+        ↓
+brelse()
+        ↓
+iunlock(ip)</code></pre>
+<ul>
+<li>缓存单位是磁盘块，xv6 里通常是 <code>BSIZE = 1024</code>。</li>
+<li>普通文件内容也缓存在 buffer cache 里。</li>
+<li><code>read()</code> 每次都要从 buffer cache 拿
+block，再拷贝到用户空间。</li>
+<li><code>mmap</code> lab 里通常会另外 <code>kalloc()</code>
+一个物理页，再 <code>readi()</code>
+把文件内容读进去，所以会出现“双缓存”：
+<ul>
+<li>buffer cache 里有一份文件数据</li>
+<li>mmap 的物理页里又有一份文件数据</li>
+</ul></li>
+</ul>
+</div>
+<h2 id="统一-page-cache-后">统一 page cache 后</h2>
+<pre class="jsx code-flow"><code class="">             ┌──────────────┐
+read()  ───→ │              │ ───→ copyout 到用户 buffer
+             │ page cache   │
+mmap() ───→  │              │ ───→ mappages 到用户页表
+             └──────────────┘</code></pre>
+<pre class="jsx code-flow"><code class="">user read(fd, buf, n)
+        ↓
+sys_read()
+        ↓
+fileread()
+        ↓
+pagecache_read(ip, user_dst, dst, off, n)
+        ↓
+计算 file page index
+比如 off / PGSIZE
+        ↓
+pagecache_get(ip, page_index)
+        ↓
+page cache hit?
+     ┌───────────────┐
+     │ 是            │
+     │ 直接使用该页    │
+     └───────────────┘
+        ↓
+     copyout 到用户 buf
+
+如果 miss：
+        ↓
+分配一个 4KB 物理页
+        ↓
+根据 inode 找到这 4KB 对应的几个磁盘块
+        ↓
+通过 bmap() 找到 disk block no
+        ↓
+通过 bread() / buffer cache 从磁盘读 block
+        ↓
+把多个 1KB block 拼进 4KB page
+        ↓
+插入 page cache
+        ↓
+copyout 到用户 buf</code></pre>
+<div class="table-wrap"><table>
+<colgroup>
+<col style="width: 35%"/>
+<col style="width: 30%"/>
+<col style="width: 34%"/>
+</colgroup>
+<thead>
+<tr class="header">
+<th>对比点</th>
+<th>原始 xv6</th>
+<th>统一 page cache 后</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>普通文件数据缓存在哪里</td>
+<td>buffer cache</td>
+<td>page cache</td>
+</tr>
+<tr class="even">
+<td>缓存单位</td>
+<td>1KB block</td>
+<td>4KB page</td>
+</tr>
+<tr class="odd">
+<td><code>read()</code></td>
+<td>从 buffer cache copy 到用户</td>
+<td>从 page cache copy 到用户</td>
+</tr>
+<tr class="even">
+<td><code>mmap()</code></td>
+<td>另分配物理页，<code>readi()</code> 读入</td>
+<td>直接映射 page cache 的物理页</td>
+</tr>
+<tr class="odd">
+<td><code>read()</code> 和 <code>mmap()</code> 是否共享缓存</td>
+<td>不共享</td>
+<td>共享</td>
+</tr>
+<tr class="even">
+<td>buffer cache 作用</td>
+<td>数据 + 元数据 + 日志</td>
+<td>主要负责元数据、日志、底层块 I/O</td>
+</tr>
+</tbody>
+</table></div>
+
+      </article>
+    </div>
+    <p class="footer-note">Generated from README.md</p>
+  </main>
+</body>
+</html>
